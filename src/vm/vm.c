@@ -49,6 +49,14 @@
 #include "dvdnav_internal.h"
 #include "logger.h"
 
+#ifdef DVD360_LOGGING
+static uint64_t vm_debug_milliseconds(void) {
+  struct timeval tv;
+  gettimeofday(&tv, NULL);
+  return (uint64_t)tv.tv_sec * 1000 + (uint64_t)tv.tv_usec / 1000;
+}
+#endif
+
 #ifdef _MSC_VER
 #include <io.h>   /* read() */
 #endif /* _MSC_VER */
@@ -255,6 +263,9 @@ fail:
 }
 
 int ifoOpenNewVTSI(vm_t *vm, dvd_reader_t *dvd, int vtsN) {
+#ifdef DVD360_LOGGING
+  uint64_t phase;
+#endif
   if(vm->state.vtsN == vtsN) {
     return 1; /*  We already have it */
   }
@@ -262,27 +273,70 @@ int ifoOpenNewVTSI(vm_t *vm, dvd_reader_t *dvd, int vtsN) {
   if(vm->vtsi != NULL)
     ifoClose(vm->vtsi);
 
+#ifdef DVD360_LOGGING
+  phase = vm_debug_milliseconds();
+#endif
   vm->vtsi = ifoOpenVTSI(dvd, vtsN);
+#ifdef DVD360_LOGGING
+  if (vm_debug_milliseconds() - phase >= 100)
+    Log2(vm, "DVD timing: ifoOpenVTSI vts=%d %llu ms", vtsN,
+         (unsigned long long)(vm_debug_milliseconds() - phase));
+#endif
   if(vm->vtsi == NULL) {
     Log0(vm, "ifoOpenVTSI failed");
     return 0;
   }
+#ifdef DVD360_LOGGING
+  phase = vm_debug_milliseconds();
+#endif
   if(!ifoRead_VTS_PTT_SRPT(vm->vtsi)) {
     Log0(vm, "ifoRead_VTS_PTT_SRPT failed");
     return 0;
   }
+#ifdef DVD360_LOGGING
+  if (vm_debug_milliseconds() - phase >= 100)
+    Log2(vm, "DVD timing: ifoRead_VTS_PTT_SRPT=%llu ms",
+         (unsigned long long)(vm_debug_milliseconds() - phase));
+  phase = vm_debug_milliseconds();
+#endif
   if(!ifoRead_PGCIT(vm->vtsi)) {
     Log0(vm, "ifoRead_PGCIT failed");
     return 0;
   }
+#ifdef DVD360_LOGGING
+  if (vm->vtsi->vts_pgcit)
+    Log2(vm, "IFO PGCIT loaded: entries=%u bytes=%u",
+         (unsigned)vm->vtsi->vts_pgcit->nr_of_pgci_srp,
+         (unsigned)(vm->vtsi->vts_pgcit->last_byte + 1));
+  if (vm_debug_milliseconds() - phase >= 100)
+    Log2(vm, "DVD timing: ifoRead_PGCIT=%llu ms",
+         (unsigned long long)(vm_debug_milliseconds() - phase));
+  phase = vm_debug_milliseconds();
+#endif
   if(!ifoRead_PGCI_UT(vm->vtsi)) {
     Log0(vm, "ifoRead_PGCI_UT failed");
     return 0;
   }
+#ifdef DVD360_LOGGING
+  if (vm->vtsi->pgci_ut)
+    Log2(vm, "IFO PGCI_UT loaded: language_units=%u bytes=%u",
+         (unsigned)vm->vtsi->pgci_ut->nr_of_lus,
+         (unsigned)(vm->vtsi->pgci_ut->last_byte + 1));
+  if (vm_debug_milliseconds() - phase >= 100)
+    Log2(vm, "DVD timing: ifoRead_PGCI_UT=%llu ms",
+         (unsigned long long)(vm_debug_milliseconds() - phase));
+  phase = vm_debug_milliseconds();
+#endif
   if(!ifoRead_VOBU_ADMAP(vm->vtsi)) {
     Log0(vm, "ifoRead_VOBU_ADMAP vtsi failed");
     return 0;
   }
+#ifdef DVD360_LOGGING
+  if (vm_debug_milliseconds() - phase >= 100)
+    Log2(vm, "DVD timing: ifoRead_VOBU_ADMAP=%llu ms",
+         (unsigned long long)(vm_debug_milliseconds() - phase));
+  phase = vm_debug_milliseconds();
+#endif
   if(!ifoRead_TITLE_VOBU_ADMAP(vm->vtsi)) {
     Log0(vm, "ifoRead_TITLE_VOBU_ADMAP vtsi failed");
     return 0;
@@ -333,15 +387,55 @@ dvd_reader_t *vm_get_dvd_reader(vm_t *vm) {
 /* Basic Handling */
 
 int vm_start(vm_t *vm) {
+#ifdef DVD360_LOGGING
+  uint64_t start = vm_debug_milliseconds();
+  uint64_t phase;
+#endif
   if (vm->stopped) {
     if (!vm_reset(vm, NULL, NULL, NULL))
       return 0;
 
     vm->stopped = 0;
   }
+#ifdef DVD360_LOGGING
+  if (vm_debug_milliseconds() - phase >= 100)
+    Log2(vm, "DVD timing: ifoRead_TITLE_VOBU_ADMAP=%llu ms",
+         (unsigned long long)(vm_debug_milliseconds() - phase));
+#endif
   /* Set pgc to FP (First Play) pgc */
+ #ifdef DVD360_LOGGING
+  phase = vm_debug_milliseconds();
+ #endif
   set_FP_PGC(vm);
-  process_command(vm, play_PGC(vm));
+ #ifdef DVD360_LOGGING
+  if (vm_debug_milliseconds() - phase >= 250)
+    Log2(vm, "DVD timing: set_FP_PGC=%llu ms",
+         (unsigned long long)(vm_debug_milliseconds() - phase));
+  phase = vm_debug_milliseconds();
+ #endif
+  {
+    link_t first_play_link = play_PGC(vm);
+ #ifdef DVD360_LOGGING
+    if (vm_debug_milliseconds() - phase >= 250)
+      Log2(vm, "DVD timing: play_PGC pre-command evaluation=%llu ms",
+           (unsigned long long)(vm_debug_milliseconds() - phase));
+    phase = vm_debug_milliseconds();
+ #endif
+    process_command(vm, first_play_link);
+ #ifdef DVD360_LOGGING
+    if (vm_debug_milliseconds() - phase >= 250)
+      Log2(vm, "DVD timing: process_command=%llu ms",
+           (unsigned long long)(vm_debug_milliseconds() - phase));
+ #endif
+  }
+ #ifdef DVD360_LOGGING
+  if (vm_debug_milliseconds() - phase >= 250)
+    Log2(vm, "DVD timing: First Play command=%llu ms",
+         (unsigned long long)(vm_debug_milliseconds() - phase));
+  if (vm_debug_milliseconds() - start >= 250)
+    Log2(vm, "DVD timing: vm_start total=%llu ms",
+         (unsigned long long)(vm_debug_milliseconds() - start));
+ #endif
   return !vm->stopped;
 }
 
@@ -759,6 +853,12 @@ int vm_exec_cmd(vm_t *vm, const vm_cmd_t *cmd) {
 static int process_command(vm_t *vm, link_t link_values) {
 
   while(link_values.command != PlayThis) {
+#ifdef DVD360_LOGGING
+    uint64_t command_start = vm_debug_milliseconds();
+    int command_code = link_values.command;
+    int command_data1 = link_values.data1;
+    int command_data2 = link_values.data2;
+#endif
 
 #ifdef TRACE
     Log3(vm, "Before printout starts:");
@@ -1157,6 +1257,15 @@ static int process_command(vm_t *vm, link_t link_values) {
     Log3(vm, "After printout starts:");
     vm_print_current_domain_state(vm);
     Log3(vm, "After printout ends.");
+#endif
+#ifdef DVD360_LOGGING
+    {
+      const uint64_t command_ms = vm_debug_milliseconds() - command_start;
+      if (command_ms >= 250)
+        Log2(vm, "DVD timing: VM link command=%d data=%d,%d elapsed=%llu ms",
+             command_code, command_data1, command_data2,
+             (unsigned long long)command_ms);
+    }
 #endif
 
   }

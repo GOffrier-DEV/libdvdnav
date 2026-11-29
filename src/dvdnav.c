@@ -47,6 +47,14 @@
 #include "read_cache.h"
 #include <dvdread/nav_read.h>
 
+#ifdef DVD360_LOGGING
+static uint64_t dvdnav_debug_milliseconds(void) {
+  struct timeval tv;
+  gettimeofday(&tv, NULL);
+  return (uint64_t)tv.tv_sec * 1000 + (uint64_t)tv.tv_usec / 1000;
+}
+#endif
+
 static dvdnav_status_t dvdnav_clear(dvdnav_t * this) {
   /* clear everything except file, vm, mutex, readahead */
 
@@ -522,6 +530,9 @@ dvdnav_status_t dvdnav_get_next_cache_block(dvdnav_t *this, uint8_t **buf,
                                             int32_t *event, int32_t *len) {
   dvd_state_t *state;
   int32_t result;
+#ifdef DVD360_LOGGING
+  uint64_t stage_start;
+#endif
 
   if(!this)
       return DVDNAV_STATUS_ERR;
@@ -530,11 +541,19 @@ dvdnav_status_t dvdnav_get_next_cache_block(dvdnav_t *this, uint8_t **buf,
 
   if(!this->started) {
     /* Start the VM */
+#ifdef DVD360_LOGGING
+    stage_start = dvdnav_debug_milliseconds();
+#endif
     if (!vm_start(this->vm)) {
       printerr("Encrypted or faulty DVD");
       pthread_mutex_unlock(&this->vm_lock);
       return DVDNAV_STATUS_ERR;
     }
+#ifdef DVD360_LOGGING
+    if (dvdnav_debug_milliseconds() - stage_start >= 250)
+      Log2(this, "DVD timing: vm_start=%llu ms",
+           (unsigned long long)(dvdnav_debug_milliseconds() - stage_start));
+#endif
     this->started = 1;
   }
 
@@ -557,7 +576,17 @@ dvdnav_status_t dvdnav_get_next_cache_block(dvdnav_t *this, uint8_t **buf,
     return DVDNAV_STATUS_OK;
   }
 
+#ifdef DVD360_LOGGING
+  stage_start = dvdnav_debug_milliseconds();
+#endif
   vm_position_get(this->vm, &this->position_next);
+#ifdef DVD360_LOGGING
+  if (dvdnav_debug_milliseconds() - stage_start >= 250)
+    Log2(this, "DVD timing: vm_position_get=%llu ms domain=%d vts=%d cell=%d block=%d",
+         (unsigned long long)(dvdnav_debug_milliseconds() - stage_start),
+         this->position_next.domain, this->position_next.vts,
+         this->position_next.cell, this->position_next.block);
+#endif
 
 #ifdef LOG_DEBUG
   Log3(this->vm, "POS-NEXT ");
